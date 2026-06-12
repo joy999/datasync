@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -109,7 +110,7 @@ func NewNATS(config *NATSConfig) (*NATS, error) {
 		return nil, fmt.Errorf("no NATS servers configured")
 	}
 
-	conn, err := nats.Connect(config.Servers[0], config.buildOptions()...)
+	conn, err := nats.Connect(strings.Join(config.Servers, ","), config.buildOptions()...)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
