@@ -3,8 +3,10 @@ package raft
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -47,6 +49,20 @@ type Node struct {
 	mu           sync.RWMutex
 }
 
+// nodeIDToUint64 将 NodeID 安全地转换为 uint64，用于 Raft 节点标识。
+// 支持纯数字 ID 和字符串 ID（使用 FNV-1a 哈希）。
+func nodeIDToUint64(nodeID datasync.NodeID) uint64 {
+	idStr := string(nodeID)
+	// 尝试解析为纯数字
+	if id, err := strconv.ParseUint(idStr, 10, 64); err == nil {
+		return id
+	}
+	// 使用 FNV-1a 哈希转换字符串 ID
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(idStr))
+	return h.Sum64()
+}
+
 // NewNode 创建一个新的 Raft 节点。
 func NewNode(config *Config) (*Node, error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -58,8 +74,9 @@ func NewNode(config *Config) (*Node, error) {
 	}
 
 	storage := raft.NewMemoryStorage()
+	raftID := nodeIDToUint64(config.NodeID)
 	raftConfig := &raft.Config{
-		ID:              uint64(config.NodeID[0]),
+		ID:              raftID,
 		ElectionTick:    10,
 		HeartbeatTick:   1,
 		Storage:         storage,
@@ -73,14 +90,14 @@ func NewNode(config *Config) (*Node, error) {
 		raftConfig.HeartbeatTick = config.HeartbeatTick
 	}
 
-	peers := []raft.Peer{{ID: uint64(config.NodeID[0])}}
+	peers := []raft.Peer{{ID: raftID}}
 	node := raft.StartNode(raftConfig, peers)
 
 	rn := &Node{
 		config:       config,
 		raftNode:     node,
 		raftStorage:  storage,
-		peerIDs:      []uint64{uint64(config.NodeID[0])},
+		peerIDs:      []uint64{raftID},
 		dataDir:      dataDir,
 		transport:    config.Transport,
 		isLeader:     false,
@@ -148,7 +165,7 @@ func (n *Node) Apply(record *datasync.DataRecord, driverID datasync.DriverID) er
 
 // AddPeer 向本地 Raft 配置中添加对等节点。
 func (n *Node) AddPeer(ctx context.Context, nodeID datasync.NodeID) error {
-	peerID := uint64(nodeID[0])
+	peerID := nodeIDToUint64(nodeID)
 	for _, id := range n.peerIDs {
 		if id == peerID {
 			return nil
@@ -169,7 +186,7 @@ func (n *Node) AddPeer(ctx context.Context, nodeID datasync.NodeID) error {
 
 // RemovePeer 从本地 Raft 配置中移除对等节点。
 func (n *Node) RemovePeer(ctx context.Context, nodeID datasync.NodeID) error {
-	peerID := uint64(nodeID[0])
+	peerID := nodeIDToUint64(nodeID)
 
 	found := false
 	for _, id := range n.peerIDs {
